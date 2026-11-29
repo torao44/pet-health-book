@@ -7,8 +7,9 @@ import { isFcmConfigured, enableFcmNotifications, startFcmForegroundListener } f
 // ============================================================
 // バージョン情報
 // ============================================================
-const APP_VERSION = "1.9.16";
+const APP_VERSION = "1.9.17";
 const VERSION_HISTORY = [
+  { version: "1.9.17", date: "2026-11-29", notes: ["ホーム画面に「💊 今日のお薬」まとめを追加（全ペット分の今日の投薬が一覧でき、その場でチェックの付け外しもできる）", "今日の分が全部済んだら「全部済み」と表示されるようにした"] },
   { version: "1.9.16", date: "2026-11-29", notes: ["お薬カードに月カレンダー表示を追加（投薬日に✓＝あげた・○＝未チェックが一目で分かるようにした）", "カレンダーの過去の投薬日をタップして、飲ませた記録を後から付けたり取り消したりできるようにした"] },
   { version: "1.9.15", date: "2026-11-24", notes: ["AI解析でお薬を登録したあとも明細書の内容がそのまま残るようにし、続けて詳細メモに追記できるようにした", "診療明細書のAI解析で、合計金額（ご請求額）を費用欄に自動で入力するようにした"] },
   { version: "1.9.14", date: "2026-11-23", notes: ["お薬リマインドの通知が同じ端末に2件届くことがある問題を修正（通知の登録を端末ごとに1件に整理）"] },
@@ -1592,6 +1593,53 @@ export default function App() {
             ↑↓ ボタンでペットの順番を変更できます
           </div>
         )}
+
+        {/* ★ 今日のお薬まとめ（v1.9.17） */}
+        {(() => {
+          const todayStr = toDateStr(new Date());
+          const petOrder = new Map(state.pets.map((p, i) => [p.id, i]));
+          const dueMeds = (state.medicines || [])
+            .filter(m => isDoseDay(m, todayStr) && !isMedicineFinished(m, todayStr))
+            .slice()
+            .sort((a, b) => {
+              const pa = petOrder.get(a.petId) ?? 999;
+              const pb = petOrder.get(b.petId) ?? 999;
+              if (pa !== pb) return pa - pb;
+              return a.startDate.localeCompare(b.startDate);
+            });
+          if (dueMeds.length === 0) return null;
+          const allDone = dueMeds.every(m => !!((m.checks || {})[todayStr]));
+          return (
+            <div style={{ background: "#FFF", border: "2px solid #F0D9B0", borderRadius: 16, padding: "14px 16px", marginBottom: 16, boxShadow: "0 1px 4px rgba(0,0,0,0.06)" }}>
+              <div style={{ fontWeight: 700, fontSize: 15, color: "#3D2B1A", marginBottom: 4 }}>💊 今日のお薬</div>
+              {dueMeds.map(med => {
+                const pet = state.pets.find(p => p.id === med.petId);
+                const checked = !!((med.checks || {})[todayStr]);
+                return (
+                  <div key={med.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: "1px solid #F5E9D5" }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: "#3D2B1A" }}>
+                        {pet ? `${pet.icon} ${pet.name}` : "🐾"}：{med.name}{med.dose ? ` ${med.dose}` : ""}
+                      </div>
+                      <div style={{ fontSize: 12, color: "#9A7A5C", marginTop: 1 }}>
+                        {med.perDay ? `1日${med.perDay}回` : ""}{med.timing ? ` · ${med.timing}` : ""} · {med.pattern === "alternate" ? "1日おき" : "毎日"}
+                      </div>
+                    </div>
+                    <button onClick={() => toggleMedicineCheck(med)}
+                      style={{ flexShrink: 0, padding: "8px 14px", borderRadius: 10, border: checked ? "2px solid #10B981" : "2px solid #E8D5BC", background: checked ? "#D1FAE5" : "#FFF7EE", color: "#3D2B1A", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
+                      {checked ? "✅ 済み" : "⬜ まだ"}
+                    </button>
+                  </div>
+                );
+              })}
+              {allDone && (
+                <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #F5E9D5", fontSize: 13, fontWeight: 700, color: "#059669" }}>
+                  ✅ 今日のお薬は全部済みです
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* ★ ウォークスルー（ペット0匹のときのみ表示） */}
         {state.pets.length === 0 && <WalkthroughCard onStart={() => { setEditingPet({}); navigateTo("addPet"); }} />}
