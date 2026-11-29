@@ -7,8 +7,9 @@ import { isFcmConfigured, enableFcmNotifications, startFcmForegroundListener } f
 // ============================================================
 // バージョン情報
 // ============================================================
-const APP_VERSION = "1.9.15";
+const APP_VERSION = "1.9.16";
 const VERSION_HISTORY = [
+  { version: "1.9.16", date: "2026-11-29", notes: ["お薬カードに月カレンダー表示を追加（投薬日に✓＝あげた・○＝未チェックが一目で分かるようにした）", "カレンダーの過去の投薬日をタップして、飲ませた記録を後から付けたり取り消したりできるようにした"] },
   { version: "1.9.15", date: "2026-11-24", notes: ["AI解析でお薬を登録したあとも明細書の内容がそのまま残るようにし、続けて詳細メモに追記できるようにした", "診療明細書のAI解析で、合計金額（ご請求額）を費用欄に自動で入力するようにした"] },
   { version: "1.9.14", date: "2026-11-23", notes: ["お薬リマインドの通知が同じ端末に2件届くことがある問題を修正（通知の登録を端末ごとに1件に整理）"] },
   { version: "1.9.13", date: "2026-11-23", notes: ["お薬リマインドの通知時刻をアプリで設定できるようにした（グループ全員に同じ時刻で届く）"] },
@@ -614,6 +615,67 @@ function parseAiReceiptText(raw: string): { text: string; drafts: ParsedMedicine
   } catch {
     return { text, drafts: [], totalCost };
   }
+}
+
+// ============================================================
+// ★ お薬カレンダー（月表示）
+// 投薬日のチェック状況を月カレンダーで表示する。
+// ✓=あげた（緑） / ○=投薬日・未チェック（赤） / ・=投薬予定（未来）
+// 過去〜今日の投薬日はタップでチェックの付け外しができる。
+// ============================================================
+function MedicineCalendar({ med, today, onToggle }: { med: Medicine; today: string; onToggle: (med: Medicine, dateStr: string) => void }) {
+  const todayDate = new Date(today + "T00:00:00");
+  const [viewYear, setViewYear] = useState(todayDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(todayDate.getMonth()); // 0-based
+  const startDow = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < startDow; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(toDateStr(new Date(viewYear, viewMonth, d)));
+  const moveMonth = (delta: number) => {
+    const nd = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(nd.getFullYear());
+    setViewMonth(nd.getMonth());
+  };
+  const navBtn: React.CSSProperties = { border: "1px solid #E8D5BC", background: "#FFF7EE", color: "#7A5C3A", borderRadius: 8, padding: "4px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" };
+  return (
+    <div style={{ marginTop: 12, background: "#FFFBF5", border: "1px solid #F0E8DC", borderRadius: 10, padding: "10px 10px 8px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+        <button style={navBtn} onClick={() => moveMonth(-1)}>‹ 前月</button>
+        <div style={{ fontSize: 13, fontWeight: 700, color: "#3D2B1A" }}>{viewYear}年{viewMonth + 1}月</div>
+        <button style={navBtn} onClick={() => moveMonth(1)}>翌月 ›</button>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2 }}>
+        {["日", "月", "火", "水", "木", "金", "土"].map((w, i) => (
+          <div key={w} style={{ textAlign: "center", fontSize: 11, fontWeight: 700, color: i === 0 ? "#DC2626" : i === 6 ? "#2563EB" : "#9A7A5C", padding: "2px 0" }}>{w}</div>
+        ))}
+        {cells.map((ds, i) => {
+          if (ds === null) return <div key={`blank-${i}`} />;
+          const dayNum = Number(ds.slice(8, 10));
+          const dose = isDoseDay(med, ds);
+          const checked = !!((med.checks || {})[ds]);
+          const isToday = ds === today;
+          const tappable = dose && ds <= today;
+          return (
+            <div key={ds}
+              onClick={tappable ? () => onToggle(med, ds) : undefined}
+              style={{ textAlign: "center", padding: "3px 0 2px", borderRadius: 8, cursor: tappable ? "pointer" : "default", border: isToday ? "2px solid #C49A6C" : "2px solid transparent", background: checked && dose ? "#ECFDF5" : "transparent" }}>
+              <div style={{ fontSize: 12, lineHeight: 1.2, color: dose ? "#3D2B1A" : "#D8C7B2", fontWeight: isToday ? 700 : 400 }}>{dayNum}</div>
+              <div style={{ fontSize: 12, lineHeight: 1.2, height: 15, fontWeight: 700, color: !dose ? "transparent" : checked ? "#10B981" : ds <= today ? "#DC2626" : "#C4A87E" }}>
+                {!dose ? "·" : checked ? "✓" : ds <= today ? "○" : "・"}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 11, color: "#9A7A5C", marginTop: 6 }}>
+        <span style={{ color: "#10B981", fontWeight: 700 }}>✓</span> あげた　
+        <span style={{ color: "#DC2626", fontWeight: 700 }}>○</span> 投薬日・未チェック　
+        <span style={{ color: "#C4A87E", fontWeight: 700 }}>・</span> 投薬予定
+      </div>
+      <div style={{ fontSize: 11, color: "#BBA08A", marginTop: 2 }}>過去の投薬日はタップで記録を変更できます</div>
+    </div>
+  );
 }
 
 // ============================================================
@@ -1316,8 +1378,8 @@ export default function App() {
     showToast("お薬を削除しました");
   }
 
-  function toggleMedicineCheck(med: Medicine) {
-    const t = toDateStr(new Date());
+  function toggleMedicineCheck(med: Medicine, dateStr?: string) {
+    const t = dateStr ?? toDateStr(new Date());
     updateState(s => ({
       ...s,
       medicines: (s.medicines || []).map(m => {
@@ -1897,6 +1959,7 @@ export default function App() {
                         {medToday < med.startDate ? `${med.startDate} から開始します` : "今日は投薬日ではありません"}
                       </div>
                     ) : null}
+                    <MedicineCalendar med={med} today={medToday} onToggle={toggleMedicineCheck} />
                   </div>
                 </div>
               );
