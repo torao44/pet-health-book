@@ -7,8 +7,9 @@ import { isFcmConfigured, enableFcmNotifications, startFcmForegroundListener } f
 // ============================================================
 // バージョン情報
 // ============================================================
-const APP_VERSION = "1.9.17";
+const APP_VERSION = "1.9.18";
 const VERSION_HISTORY = [
+  { version: "1.9.18", date: "2026-12-01", notes: ["お薬の投薬パターンに「2日おき」「3日おき」を追加"] },
   { version: "1.9.17", date: "2026-11-29", notes: ["ホーム画面に「💊 今日のお薬」まとめを追加（全ペット分の今日の投薬が一覧でき、その場でチェックの付け外しもできる）", "今日の分が全部済んだら「全部済み」と表示されるようにした"] },
   { version: "1.9.16", date: "2026-11-29", notes: ["お薬カードに月カレンダー表示を追加（投薬日に✓＝あげた・○＝未チェックが一目で分かるようにした）", "カレンダーの過去の投薬日をタップして、飲ませた記録を後から付けたり取り消したりできるようにした"] },
   { version: "1.9.15", date: "2026-11-24", notes: ["AI解析でお薬を登録したあとも明細書の内容がそのまま残るようにし、続けて詳細メモに追記できるようにした", "診療明細書のAI解析で、合計金額（ご請求額）を費用欄に自動で入力するようにした"] },
@@ -82,7 +83,7 @@ interface Medicine {
   dose?: string;      // 用量（自由記入、例: 1/7錠）
   perDay?: number;    // 1日の回数
   timing?: string;    // タイミング（自由記入、例: 夕食前）
-  pattern: "daily" | "alternate"; // 毎日 / 1日おき
+  pattern: "daily" | "alternate" | "every3" | "every4"; // 毎日 / 1日おき / 2日おき / 3日おき
   startDate: string;  // 開始日 YYYY-MM-DD
   days?: number;      // 日数（未設定なら終了なし）
   note?: string;
@@ -99,7 +100,7 @@ interface ParsedMedicine {
   effect?: string; // ★ v1.9.7: 効能（「薬」カテゴリ記録の自動作成用）
 }
 interface MedicineDraft extends ParsedMedicine {
-  pattern: "daily" | "alternate";
+  pattern: "daily" | "alternate" | "every3" | "every4";
   startDate: string;
 }
 
@@ -567,13 +568,30 @@ function medicineEndDate(med: Medicine): string | null {
   if (!med.days || med.days <= 0) return null;
   return addDays(med.startDate, med.days - 1);
 }
+// 投薬パターンの周期（日数）: 毎日=1 / 1日おき=2 / 2日おき=3 / 3日おき=4
+function patternInterval(pattern: Medicine["pattern"]): number {
+  switch (pattern) {
+    case "alternate": return 2;
+    case "every3": return 3;
+    case "every4": return 4;
+    default: return 1;
+  }
+}
+// 投薬パターンの表示ラベル
+function patternLabel(pattern: Medicine["pattern"]): string {
+  switch (pattern) {
+    case "alternate": return "1日おき";
+    case "every3": return "2日おき";
+    case "every4": return "3日おき";
+    default: return "毎日";
+  }
+}
 // 指定日が投薬日かどうか
 function isDoseDay(med: Medicine, dateStr: string): boolean {
   if (dateStr < med.startDate) return false;
   const end = medicineEndDate(med);
   if (end && dateStr > end) return false;
-  if (med.pattern === "alternate") return diffDays(med.startDate, dateStr) % 2 === 0;
-  return true;
+  return diffDays(med.startDate, dateStr) % patternInterval(med.pattern) === 0;
 }
 // 投薬期間が終了しているかどうか
 function isMedicineFinished(med: Medicine, dateStr: string): boolean {
@@ -1622,7 +1640,7 @@ export default function App() {
                         {pet ? `${pet.icon} ${pet.name}` : "🐾"}：{med.name}{med.dose ? ` ${med.dose}` : ""}
                       </div>
                       <div style={{ fontSize: 12, color: "#9A7A5C", marginTop: 1 }}>
-                        {med.perDay ? `1日${med.perDay}回` : ""}{med.timing ? ` · ${med.timing}` : ""} · {med.pattern === "alternate" ? "1日おき" : "毎日"}
+                        {med.perDay ? `1日${med.perDay}回` : ""}{med.timing ? ` · ${med.timing}` : ""} · {patternLabel(med.pattern)}
                       </div>
                     </div>
                     <button onClick={() => toggleMedicineCheck(med)}
@@ -1984,7 +2002,7 @@ export default function App() {
                       <div>
                         <div style={{ fontWeight: 700, color: "#3D2B1A" }}>💊 {med.name}{med.dose ? ` ${med.dose}` : ""}</div>
                         <div style={{ fontSize: 12, color: "#9A7A5C", marginTop: 2 }}>
-                          {med.perDay ? `1日${med.perDay}回` : ""}{med.timing ? ` · ${med.timing}` : ""} · {med.pattern === "alternate" ? "1日おき" : "毎日"}
+                          {med.perDay ? `1日${med.perDay}回` : ""}{med.timing ? ` · ${med.timing}` : ""} · {patternLabel(med.pattern)}
                         </div>
                         <div style={{ fontSize: 12, color: "#9A7A5C", marginTop: 2 }}>
                           📅 {med.startDate} 〜 {end ?? "終了日なし"}
@@ -2139,14 +2157,22 @@ export default function App() {
                 </div>
               </div>
               <Field label="パターン">
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   <button onClick={() => setEditingMedicine(m => ({ ...m, pattern: "daily" }))}
-                    style={{ flex: 1, padding: "10px", borderRadius: 10, border: (editingMedicine.pattern || "daily") === "daily" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: (editingMedicine.pattern || "daily") === "daily" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
+                    style={{ flex: "1 1 40%", padding: "10px", borderRadius: 10, border: (editingMedicine.pattern || "daily") === "daily" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: (editingMedicine.pattern || "daily") === "daily" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
                     毎日
                   </button>
                   <button onClick={() => setEditingMedicine(m => ({ ...m, pattern: "alternate" }))}
-                    style={{ flex: 1, padding: "10px", borderRadius: 10, border: editingMedicine.pattern === "alternate" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: editingMedicine.pattern === "alternate" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
+                    style={{ flex: "1 1 40%", padding: "10px", borderRadius: 10, border: editingMedicine.pattern === "alternate" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: editingMedicine.pattern === "alternate" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
                     1日おき
+                  </button>
+                  <button onClick={() => setEditingMedicine(m => ({ ...m, pattern: "every3" }))}
+                    style={{ flex: "1 1 40%", padding: "10px", borderRadius: 10, border: editingMedicine.pattern === "every3" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: editingMedicine.pattern === "every3" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
+                    2日おき
+                  </button>
+                  <button onClick={() => setEditingMedicine(m => ({ ...m, pattern: "every4" }))}
+                    style={{ flex: "1 1 40%", padding: "10px", borderRadius: 10, border: editingMedicine.pattern === "every4" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: editingMedicine.pattern === "every4" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, color: "#3D2B1A" }}>
+                    3日おき
                   </button>
                 </div>
               </Field>
@@ -4240,14 +4266,22 @@ function AiResultModal({
                       <label style={draftLabel}>タイミング</label>
                       <input style={draftInput} value={d.timing} onChange={e => onUpdateDraft(i, { timing: e.target.value })} placeholder="例: 夕食前" />
                     </div>
-                    <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
                       <button onClick={() => onUpdateDraft(i, { pattern: "daily" })}
-                        style={{ flex: 1, padding: "8px", borderRadius: 8, border: d.pattern === "daily" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "daily" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
+                        style={{ flex: "1 1 40%", padding: "8px", borderRadius: 8, border: d.pattern === "daily" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "daily" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
                         毎日
                       </button>
                       <button onClick={() => onUpdateDraft(i, { pattern: "alternate" })}
-                        style={{ flex: 1, padding: "8px", borderRadius: 8, border: d.pattern === "alternate" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "alternate" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
+                        style={{ flex: "1 1 40%", padding: "8px", borderRadius: 8, border: d.pattern === "alternate" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "alternate" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
                         1日おき
+                      </button>
+                      <button onClick={() => onUpdateDraft(i, { pattern: "every3" })}
+                        style={{ flex: "1 1 40%", padding: "8px", borderRadius: 8, border: d.pattern === "every3" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "every3" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
+                        2日おき
+                      </button>
+                      <button onClick={() => onUpdateDraft(i, { pattern: "every4" })}
+                        style={{ flex: "1 1 40%", padding: "8px", borderRadius: 8, border: d.pattern === "every4" ? "2px solid #3B82F6" : "2px solid #E8D5BC", background: d.pattern === "every4" ? "#DBEAFE" : "#FFF7EE", cursor: "pointer", fontWeight: 600, fontSize: 13, color: "#3D2B1A" }}>
+                        3日おき
                       </button>
                     </div>
                     <div style={{ display: "flex", gap: 8 }}>

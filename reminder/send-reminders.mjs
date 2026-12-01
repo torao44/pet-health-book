@@ -81,13 +81,20 @@ function medicineEndDate(med) {
   if (!med.days || med.days <= 0) return null;
   return addDays(med.startDate, med.days - 1);
 }
+// 投薬パターンの周期（日数）: 毎日=1 / 1日おき=2 / 2日おき=3 / 3日おき=4（不明な値は1）
+function patternInterval(pattern) {
+  switch (pattern) {
+    case "alternate": return 2;
+    case "every3": return 3;
+    case "every4": return 4;
+    default: return 1;
+  }
+}
 function isDoseDay(med, dateStr) {
   if (dateStr < med.startDate) return false;
   const end = medicineEndDate(med);
   if (end && dateStr > end) return false;
-  if (med.pattern === "alternate")
-    return diffDays(med.startDate, dateStr) % 2 === 0;
-  return true;
+  return diffDays(med.startDate, dateStr) % patternInterval(med.pattern) === 0;
 }
 
 // 通知時刻の正規化（不正な値は既定値に倒す）
