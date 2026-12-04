@@ -91,7 +91,9 @@ export async function enableFcmNotifications(
     });
     // ★ v1.9.14: 自分の登録を書いたら、同一端末由来の古い登録を掃除する。
     // 対象は (a) キーが現在のトークンと一致する旧形式レコード、
-    // (b) uid と UA が自分と一致し、キーが自分の端末IDでないレコード。
+    // (b) ★ v1.9.19: 値のトークンが自分のトークンと一致するレコード
+    //     （別キーの下に同じトークンが残っている同一トークン重複）、
+    // (c) uid と UA が自分と一致し、キーが自分の端末IDでないレコード。
     // 他端末のレコードを誤って消してしまった場合でも、その端末は次回
     // アプリ起動時の自動再登録で自己回復するため、安全側に倒して消す。
     // 掃除の失敗は登録自体の成否に影響させない。
@@ -99,12 +101,16 @@ export async function enableFcmNotifications(
       const snap = await get(ref(db, tokensPath));
       const records = (snap.val() || {}) as Record<
         string,
-        { uid?: string; ua?: string } | null
+        { token?: string; uid?: string; ua?: string } | null
       >;
       const removals: Promise<void>[] = [];
       for (const [key, value] of Object.entries(records)) {
         if (key === deviceId) continue;
-        if (key === token || (value && value.uid === uid && value.ua === ua)) {
+        if (
+          key === token ||
+          (value && value.token === token) ||
+          (value && value.uid === uid && value.ua === ua)
+        ) {
           removals.push(remove(ref(db, `${tokensPath}/${key}`)));
         }
       }
@@ -117,6 +123,35 @@ export async function enableFcmNotifications(
     console.error("FCM enable failed:", e);
     return false;
   }
+}
+
+// ★ v1.9.19: 通知の登録リセット。
+// サーバー（fcmTokens）に残っている登録を全件削除してから、この端末だけを
+// 登録し直す。再登録の繰り返しで古いレコードが残り、同じ端末に通知が
+// 2件届く問題への対処。他の端末の登録も消えるが、各端末は次にアプリを
+// 開いたときの自動再登録で自己回復する。
+// 戻り値: { deleted: 削除した件数, ok: この端末の再登録が成功したか }。
+// FCM が使えない環境では null。
+export async function resetFcmRegistrations(
+  uid: string,
+  groupId: string
+): Promise<{ deleted: number; ok: boolean } | null> {
+  if (!isFcmConfigured() || !isPushSupported()) return null;
+  const tokensPath = `pet-health-book/groups/${groupId}/fcmTokens`;
+  let deleted = 0;
+  try {
+    const snap = await get(ref(db, tokensPath));
+    const keys = Object.keys((snap.val() || {}) as Record<string, unknown>);
+    deleted = keys.length;
+    await Promise.all(
+      keys.map((key) => remove(ref(db, `${tokensPath}/${key}`)))
+    );
+  } catch (e) {
+    console.error("FCM registration reset (delete all) failed:", e);
+    return { deleted: 0, ok: false };
+  }
+  const ok = await enableFcmNotifications(uid, groupId);
+  return { deleted, ok };
 }
 
 // フォアグラウンド（アプリを開いている間）の受信をトースト表示につなぐ。

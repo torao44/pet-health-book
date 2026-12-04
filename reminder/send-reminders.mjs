@@ -171,8 +171,10 @@ async function main() {
     // 旧形式（キー=トークン）と新形式（キー=端末ID、値に token）の両対応。
     // 同一トークンが複数レコードにある場合は最初のキーを掃除用に保持し、
     // 送信は1回だけにする。
+    // ★ v1.9.19: 重複レコードは1件だけ残して他を削除する（送信時の自己修復）。
     const tokenEntries = [];
     const seenTokens = new Set();
+    const dupeRemovals = [];
     for (const [key, value] of Object.entries(tokenMap)) {
       const token =
         value &&
@@ -181,9 +183,20 @@ async function main() {
         value.token
           ? value.token
           : key;
-      if (seenTokens.has(token)) continue;
+      if (seenTokens.has(token)) {
+        dupeRemovals.push(
+          db.ref(`pet-health-book/groups/${groupId}/fcmTokens/${key}`).remove()
+        );
+        continue;
+      }
       seenTokens.add(token);
       tokenEntries.push({ key, token });
+    }
+    if (dupeRemovals.length > 0) {
+      await Promise.all(dupeRemovals);
+      console.log(
+        `group ${groupId}: duplicate token records removed=${dupeRemovals.length}`
+      );
     }
     if (tokenEntries.length === 0) continue;
     const tokens = tokenEntries.map((e) => e.token);

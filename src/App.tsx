@@ -2,14 +2,14 @@ import { useState, useEffect, useRef } from "react";
 import { db, auth, googleProvider } from "./firebase";
 import { ref, onValue, set, update } from "firebase/database";
 import { onAuthStateChanged, signInWithPopup, signOut, User } from "firebase/auth";
-import { isFcmConfigured, enableFcmNotifications, startFcmForegroundListener } from "./fcm";
+import { isFcmConfigured, enableFcmNotifications, resetFcmRegistrations, startFcmForegroundListener } from "./fcm";
 
 // ============================================================
 // バージョン情報
 // ============================================================
-const APP_VERSION = "1.9.18";
+const APP_VERSION = "1.9.19";
 const VERSION_HISTORY = [
-  { version: "1.9.18", date: "2026-12-01", notes: ["お薬の投薬パターンに「2日おき」「3日おき」を追加"] },
+  { version: "1.9.19", date: "2026-12-04", notes: ["お薬リマインド通知の「登録リセット」ボタンを追加（サーバーの登録を全部消してこの端末だけ登録し直せるようにした）", "通知が同じ端末に2件届くことがある問題への対策として、登録時の重複掃除を強化した"] },
   { version: "1.9.17", date: "2026-11-29", notes: ["ホーム画面に「💊 今日のお薬」まとめを追加（全ペット分の今日の投薬が一覧でき、その場でチェックの付け外しもできる）", "今日の分が全部済んだら「全部済み」と表示されるようにした"] },
   { version: "1.9.16", date: "2026-11-29", notes: ["お薬カードに月カレンダー表示を追加（投薬日に✓＝あげた・○＝未チェックが一目で分かるようにした）", "カレンダーの過去の投薬日をタップして、飲ませた記録を後から付けたり取り消したりできるようにした"] },
   { version: "1.9.15", date: "2026-11-24", notes: ["AI解析でお薬を登録したあとも明細書の内容がそのまま残るようにし、続けて詳細メモに追記できるようにした", "診療明細書のAI解析で、合計金額（ご請求額）を費用欄に自動で入力するようにした"] },
@@ -713,6 +713,7 @@ export default function App() {
   const [toast, setToast] = useState<string>("");
   const [fcmOn, setFcmOn] = useState(false); // ★ v1.9.12: プッシュ通知が有効かどうか
   const [fcmBusy, setFcmBusy] = useState(false);
+  const [fcmResetBusy, setFcmResetBusy] = useState(false); // ★ v1.9.19: 登録リセット処理中
   const [reminderTimeDraft, setReminderTimeDraft] = useState("21:10"); // ★ v1.9.13: 通知時刻の入力下書き
   const reminderTimeEditingRef = useRef(false); // ★ v1.9.13: 通知時刻を編集中かどうか
   const reminderTimeSavedRef = useRef(false); // ★ v1.9.13: 編集中に保存が走ったかどうか
@@ -969,6 +970,21 @@ export default function App() {
       showToast("お薬リマインド通知を有効にしました 🔔");
     } else {
       showToast("通知を有効にできませんでした");
+    }
+  }
+
+  // ★ v1.9.19: 通知の登録リセット（サーバーの登録を全消し→この端末だけ再登録）
+  async function handleResetFcm() {
+    if (!user || user === "loading" || !groupId || groupId === "loading") return;
+    if (!window.confirm("サーバーに残っている通知の登録をすべて削除し、この端末だけを登録し直します。よろしいですか？")) return;
+    setFcmResetBusy(true);
+    const result = await resetFcmRegistrations(user.uid, groupId);
+    setFcmResetBusy(false);
+    if (result && result.ok) {
+      setFcmOn(true);
+      showToast(`古い登録を${result.deleted}件削除し、この端末を登録し直しました 🔔`);
+    } else {
+      showToast("登録のリセットに失敗しました");
     }
   }
 
@@ -1980,6 +1996,15 @@ export default function App() {
                 style={{ padding: "6px 10px", borderRadius: 8, border: "1.5px solid #E8D5BC", background: "#FFFBF7", fontSize: 14, color: "#3D2B1A" }}
               />
               <span style={{ fontSize: 11, color: "#9A7A5C" }}>グループ全員に同じ時刻で届きます</span>
+            </div>
+            {/* ★ v1.9.19: 通知の登録リセット */}
+            <div style={{ marginTop: 10 }}>
+              <button style={styles.linkBtn} onClick={handleResetFcm} disabled={fcmResetBusy}>
+                {fcmResetBusy ? "リセット中…" : "🔁 通知の登録をリセット"}
+              </button>
+              <div style={{ fontSize: 11, color: "#9A7A5C", marginTop: 2 }}>
+                通知が2件届くなど重複するときに使います。サーバーの登録を全部消して、この端末だけ登録し直します（他の端末は次にアプリを開いたときに自動で再登録されます）
+              </div>
             </div>
           </div>
         )}
